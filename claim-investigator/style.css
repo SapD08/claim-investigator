@@ -1,0 +1,42 @@
+/* The page: a dark masthead, the claim on a white sheet, the finding beside it. */
+[data-testid="stHeader"] { background: transparent; }
+[data-testid="stMainBlockContainer"] { max-width: 1180px; padding: 0 2rem 4rem; }
+
+/* The border image carries the colour to both edges of the window without making the page scroll sideways. */
+.masthead {
+  padding: 3.25rem 0 2.5rem; margin-bottom: 1.25rem; color: #fff;
+  border-image: conic-gradient(#16213a 0 0) fill 0 / 0 / 0 100vw;
+}
+.masthead h1 {
+  margin: 0; padding: 0; color: #fff; font-family: "Source Serif", Georgia, serif;
+  font-size: clamp(2rem, 4.5vw, 2.9rem); font-weight: 600; line-height: 1.1; letter-spacing: -0.015em;
+}
+.masthead p { margin: 0.7rem 0 0; max-width: 58ch; color: #cdd4e3; font-size: 1.05rem; line-height: 1.5; }
+
+.st-key-claim { background: #fff; padding: 1.75rem; box-shadow: 0 1px 2px rgb(22 33 58 / 6%), 0 12px 32px rgb(22 33 58 / 6%); }
+.st-key-finding { padding: 1.75rem 0 0 0.5rem; }
+.st-key-claim h2, .st-key-finding h2 { font-size: 1.5rem; font-weight: 600; padding: 0 0 0.9rem; }
+.st-key-finding h3 { font-size: 1.2rem; font-weight: 600; padding: 0.9rem 0 0.5rem; }
+[data-testid="stCaptionContainer"] { color: #59637a; opacity: 1; }
+[data-testid="stCaptionContainer"] p { color: inherit; }
+.st-key-finding [data-testid="stExpander"] details { background: #fff; }
+.st-key-claim textarea { line-height: 1.6; }
+.st-key-claim button[kind="primary"] { min-height: 3rem; font-weight: 600; }
+
+.legend dl, .legend dt, .legend dd { margin-left: 0; padding-left: 0; }
+.legend dl { margin: 0; }
+.legend p { margin: 0 0 1.25rem; max-width: 52ch; color: #4d5870; line-height: 1.6; }
+.legend dt { padding-top: 0.9rem; border-top: 1px solid #d9dee7; font-family: "Source Serif", Georgia, serif; font-size: 1.2rem; font-weight: 600; }
+.legend dd { margin: 0.15rem 0 0.9rem 0; color: #4d5870; }
+
+.verdict { padding: 1.5rem 1.75rem; border-radius: 4px; }
+.verdict strong { display: block; font-family: "Source Serif", Georgia, serif; font-size: clamp(2.1rem, 4.5vw, 2.9rem); font-weight: 600; line-height: 1.1; letter-spacing: -0.015em; }
+.verdict span { display: block; margin-top: 0.5rem; color: #1c2433; font-size: 1.05rem; }
+.reason { margin: 0; max-width: 65ch; font-size: 1.05rem; line-height: 1.7; }
+.excerpt { margin: 0; max-width: 65ch; color: #333d52; font-family: "Source Serif", Georgia, serif; line-height: 1.65; overflow-wrap: anywhere; }
+
+@media (max-width: 640px) {
+  [data-testid="stMainBlockContainer"] { padding: 0 1rem 3rem; }
+  .st-key-claim { padding: 1.25rem; }
+  .st-key-finding { padding: 0; }
+}

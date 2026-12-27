@@ -1,0 +1,20 @@
+# Secrets
+.env
+
+# Holds the outcomes of the locked test cases
+dataset/labels-to-check.csv
+dataset/test-locked/
+
+# Made on each machine
+venv/
+.venv/
+__pycache__/
+.pytest_cache/
+claim-investigator/index/
+*.db
+
+# Editors and system files
+.DS_Store
+.vscode/
+.idea/
+.claude/

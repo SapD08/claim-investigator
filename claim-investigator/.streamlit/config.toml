@@ -1,0 +1,15 @@
+# The look of app.py. Layout details are in style.css.
+[theme]
+base = "light"
+primaryColor = "#16213a"
+backgroundColor = "#f4f5f8"
+secondaryBackgroundColor = "#ffffff"
+textColor = "#1c2433"
+borderColor = "#cfd5e0"
+showWidgetBorder = true
+font = "sans-serif"
+headingFont = "serif"
+baseRadius = "4px"
+
+[client]
+toolbarMode = "minimal"

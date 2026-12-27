@@ -1,0 +1,9 @@
+pymupdf
+rank_bm25
+requests
+sentence-transformers
+chromadb
+pytest
+langchain-classic
+langchain-openai
+streamlit
