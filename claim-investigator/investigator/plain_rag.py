@@ -23,6 +23,7 @@ class Answer:
     verdict: str
     reason: str
     citations: list[str] = field(default_factory=list)   # chunk ids
+    searches: list[dict] = field(default_factory=list)   # what the agent searched for and read
 
 
 def build_prompt(case_text: str, chunks: list[Chunk]) -> str:
@@ -40,7 +41,8 @@ def parse_answer(text: str, chunks: list[Chunk]) -> Answer:
     verdict = str(data.get("verdict", "")).strip().lower()
     if verdict not in VERDICTS:
         return Answer("not enough evidence", "The model's reply could not be read.")
-    numbers = [n for n in data.get("citations") or [] if isinstance(n, int) and 1 <= n <= len(chunks)]
+    cited = data.get("citations")
+    numbers = [n for n in cited if isinstance(n, int) and 1 <= n <= len(chunks)] if isinstance(cited, list) else []
     return Answer(verdict, str(data.get("reason", "")), [chunks[n - 1].chunk_id for n in numbers])
 
 

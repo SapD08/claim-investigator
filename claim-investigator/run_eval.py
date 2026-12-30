@@ -19,6 +19,7 @@ from collections import defaultdict
 from investigator.agent import rules_search
 from investigator.config import DEV_CASES, GOLD_CLAUSES, LLM_API_KEY, SMALL_MODEL, STRONG_MODEL
 from investigator.llm import LLM
+from investigator.parallel import MAX_FAILURES, run_all
 from investigator.scoring import clause_found, outcome_match, recall_at_k
 from investigator.search import KeywordSearch
 from run_agent import DB_PATH as AGENT_DB
@@ -27,7 +28,7 @@ from run_plain_rag import RESULTS_DIR, build_policy_map, load_policy
 SCORES_DB = RESULTS_DIR / "faithfulness_scores.db"
 JUDGE_MODEL = SMALL_MODEL or STRONG_MODEL
 TOP_K = 5
-MAX_FAILURES = 3        # stop judging after this many failed calls in a row
+WORKERS = 4             # answers judged at the same time
 
 JUDGE_SYSTEM = "You check whether an agent's reasoning is supported by policy excerpts."
 JUDGE_PROMPT = """Policy excerpts:
@@ -45,13 +46,16 @@ def mean(values: list[float]) -> float | None:
 
 
 def load_answers() -> dict[str, dict]:
+    """The saved answers. `searches` is None for files made before searches were saved."""
     if not AGENT_DB.exists():
         sys.exit(f"{AGENT_DB} not found. Run run_agent.py first.")
     conn = sqlite3.connect(f"{AGENT_DB.resolve().as_uri()}?mode=ro", uri=True)
-    rows = conn.execute("SELECT case_id, verdict, reason, citations FROM results").fetchall()
+    saved = "searches" in {row[1] for row in conn.execute("PRAGMA table_info(results)")}
+    rows = conn.execute(f"SELECT case_id, verdict, reason, citations, {'searches' if saved else 'NULL'} FROM results").fetchall()
     conn.close()
-    return {case_id: {"verdict": verdict, "reason": reason or "", "citations": json.loads(citations or "[]")}
-            for case_id, verdict, reason, citations in rows}
+    return {case_id: {"verdict": verdict, "reason": reason or "", "citations": json.loads(citations or "[]"),
+                      "searches": json.loads(searches) if searches else None}
+            for case_id, verdict, reason, citations, searches in rows}
 
 
 def load_gold_phrases() -> dict[str, list[str]]:
@@ -93,7 +97,8 @@ def parse_score(text: str) -> int | None:
     return int(digits[-1]) if digits else None
 
 
-def judge_faithfulness(prompts: dict[str, str], conn: sqlite3.Connection, llm: LLM | None) -> dict[str, int]:
+def judge_faithfulness(prompts: dict[str, str], conn: sqlite3.Connection, llm: LLM | None,
+                       workers: int = 1) -> dict[str, int]:
     """Score each prompt, reusing saved scores. With no `llm`, only saved scores are returned."""
     conn.execute("""
         CREATE TABLE IF NOT EXISTS scores (
@@ -113,18 +118,13 @@ def judge_faithfulness(prompts: dict[str, str], conn: sqlite3.Connection, llm: L
     if to_run and llm is None:
         print("  LLM_API_KEY is not set, so no new cases are judged.")
         return scores
-    failures = 0
-    for i, case in enumerate(to_run, 1):
-        try:
-            reply = llm.ask(JUDGE_SYSTEM, prompts[case]).text
-        except Exception as exc:
-            print(f"  [{i}/{len(to_run)}] {case}  ERROR: {exc}", flush=True)
-            failures += 1
-            if failures == MAX_FAILURES:
-                print(f"  Stopped after {MAX_FAILURES} errors in a row. Run again to continue.")
-                break
+    failed = 0
+    judged = run_all(lambda case: llm.ask(JUDGE_SYSTEM, prompts[case]).text, to_run, workers)
+    for i, (case, reply, error) in enumerate(judged, 1):
+        if error:
+            failed += 1
+            print(f"  [{i}/{len(to_run)}] {case}  ERROR: {error}", flush=True)
             continue
-        failures = 0
         score = parse_score(reply)
         if score is None:
             print(f"  [{i}/{len(to_run)}] {case}  UNREADABLE, not saved: {reply[:80]!r}", flush=True)
@@ -134,6 +134,8 @@ def judge_faithfulness(prompts: dict[str, str], conn: sqlite3.Connection, llm: L
                      (case, score, JUDGE_MODEL, hashes[case]))
         conn.commit()
         print(f"  [{i}/{len(to_run)}] {case}  {score}/5", flush=True)
+    if failed:
+        print(f"  {failed} failed. Judging stops after {MAX_FAILURES} errors in a row. Run again to continue.")
     return scores
 
 
@@ -147,7 +149,8 @@ def main():
     gold = load_gold_phrases()
     policy_map, policy_cache = build_policy_map(), {}
 
-    found, precisions, overlaps, prompts = [], [], [], {}
+    found, read, precisions, overlaps, prompts = [], [], [], [], {}
+    rule_citations = citations = 0
     for case_id, case in cases.items():
         doc_id = policy_map.get(case_id)
         chunks = load_policy(doc_id, policy_cache) if doc_id else []
@@ -156,9 +159,14 @@ def main():
             found.append(clause_found([c.text for c in top], gold[case_id]))
 
         answer = answers.get(case_id)
+        if answer and answer["searches"] is not None and case_id in gold:
+            ids = list(dict.fromkeys(c for search in answer["searches"] for c in search["chunks"]))
+            read.append(clause_found([c.text for c in cited_chunks(ids, chunks)], gold[case_id]))
         if not answer or not answer["citations"]:
             continue
         cited = cited_chunks(answer["citations"], chunks)
+        citations += len(cited)
+        rule_citations += sum(c not in chunks for c in cited)
         overlaps.append(mean([c in top for c in cited]))
         precision = clause_precision(answer["reason"], [c.text for c in cited])
         if precision is not None:
@@ -169,24 +177,27 @@ def main():
 
     llm = LLM(JUDGE_MODEL) if LLM_API_KEY not in ("", "set-in-environment") else None
     conn = sqlite3.connect(SCORES_DB)
-    scores = judge_faithfulness(prompts, conn, llm)
+    scores = judge_faithfulness(prompts, conn, llm, WORKERS)
     conn.close()
 
     correct = outcome_match({case: a["verdict"] for case, a in answers.items()},
                             {case: c["outcome"] for case, c in cases.items()})
-    recall = recall_at_k(found)
+    recall, agent_recall = recall_at_k(found), recall_at_k(read)
     not_judged = len(prompts) - len(scores)
     table = [
         ("Answer correctness:", f"{correct['matched']}/{correct['n']} = {correct['match_rate']:.1%}",
          f"({len(cases) - len(answers)} cases have no answer and count as wrong)" if len(answers) < len(cases) else ""),
         (f"Context recall@{TOP_K}:", f"{recall['found']}/{recall['n']} = {recall['recall']:.1%}",
          "(gold-clause cases only, searching with the case text)"),
+        ("Agent recall:", f"{agent_recall['found']}/{agent_recall['n']} = {agent_recall['recall']:.1%}" if read else "n/a",
+         "(gold-clause cases only, everything the agent read)"),
         ("Faithfulness:", show(mean(list(scores.values())), 1, "/5.0"),
          f"(LLM judge on the cited chunks, N={len(scores)}" + (f", {not_judged} not judged)" if not_judged else ")")),
         ("Citation precision:", show(mean(precisions), 2),
          f"(clause numbers in the reasoning found in the cited chunks, N={len(precisions)})"),
         ("Citation overlap:", show(mean(overlaps), 2),
          f"(cited chunks that are also in the recall@{TOP_K} search, N={len(overlaps)})"),
+        ("Rules cited:", f"{rule_citations}/{citations}", "(citations that come from the IRDAI rules)"),
     ]
     print(f"\n=== RAGAS-style Evaluation (dev, {len(cases)} cases) ===")
     for name, value, note in table:

@@ -11,7 +11,6 @@ import argparse
 import csv
 import json
 import sqlite3
-import sys
 from pathlib import Path
 
 from investigator.chunking import fixed_chunks, read_pages
@@ -26,7 +25,8 @@ DB_PATH = RESULTS_DIR / "plain_rag_dev.db"
 POLICIES_META = POLICY_DIR.parent / "policies.json"
 
 
-def build_policy_map() -> dict[str, str]:
+def build_policy_map(cases: list[dict] | None = None) -> dict[str, str]:
+    """case_id -> policy, for the development cases or for `cases`."""
     case_to_doc: dict[str, str] = {}
     if GOLD_CLAUSES.exists():
         with open(GOLD_CLAUSES, newline="") as f:
@@ -38,7 +38,7 @@ def build_policy_map() -> dict[str, str]:
         for doc in meta:
             key = doc["insurer"].lower().strip()
             insurer_to_docs.setdefault(key, []).append(doc["doc_id"])
-        for case in map(json.loads, open(DEV_CASES)):
+        for case in cases if cases is not None else map(json.loads, open(DEV_CASES)):
             case_id = case["case_id"]
             if case_id in case_to_doc:
                 continue
@@ -65,16 +65,21 @@ def init_db(conn: sqlite3.Connection) -> None:
             input_tokens  INTEGER,
             output_tokens INTEGER,
             seconds       REAL,
-            ran_at        TEXT DEFAULT (datetime('now'))
+            ran_at        TEXT DEFAULT (datetime('now')),
+            searches      TEXT
         )
     """)
+    if "searches" not in {row[1] for row in conn.execute("PRAGMA table_info(results)")}:
+        conn.execute("ALTER TABLE results ADD COLUMN searches TEXT")       # files from before searches were saved
     conn.commit()
 
 
-def save_result(conn, case_id, verdict, reason, citations, input_tokens, output_tokens, seconds):
+def save_result(conn, case_id, verdict, reason, citations, input_tokens, output_tokens, seconds,
+                searches=None):
     conn.execute(
-        "INSERT OR REPLACE INTO results VALUES (?,?,?,?,?,?,?,datetime('now'))",
-        (case_id, verdict, reason, json.dumps(citations), input_tokens, output_tokens, seconds),
+        "INSERT OR REPLACE INTO results VALUES (?,?,?,?,?,?,?,datetime('now'),?)",
+        (case_id, verdict, reason, json.dumps(citations), input_tokens, output_tokens, seconds,
+         None if searches is None else json.dumps(searches)),
     )
     conn.commit()
 
@@ -85,7 +90,7 @@ def print_scores(results_map, outcomes, all_outcomes, label="Plain RAG (keyword 
     n = score["n"]
     print(f"\n{'='*60}")
     print(f"{label + ':':<27}{score['matched']}/{n} = {score['match_rate']:.1%}")
-    print(f"Always-questionable guess: {baseline['matched']}/{n} = {baseline['match_rate']:.1%}")
+    print(f"{'Always ' + repr(baseline['guess']) + ':':<27}{baseline['matched']}/{n} = {baseline['match_rate']:.1%}")
     print(f"Not-enough-evidence:       {score['not_enough_evidence']}/{n}")
     print(f"{'='*60}")
 

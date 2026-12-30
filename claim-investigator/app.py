@@ -8,6 +8,7 @@ Colours and fonts are in .streamlit/config.toml, and layout details in style.css
 import csv
 import json
 import re
+from datetime import date
 from html import escape
 from pathlib import Path
 
@@ -16,8 +17,10 @@ import streamlit as st
 from investigator.agent import investigate, rules_search
 from investigator.chunking import fixed_chunks, read_pages
 from investigator.config import DEV_CASES, GOLD_CLAUSES, LLM_API_KEY, POLICY_DIR
+from investigator.detect import detect_policy, latest_year
 
 UNKNOWN = "Unknown / auto-detect"
+ANY_YEAR = "Not sure"
 OWN_LETTER = "— paste your own —"
 # verdict -> (text colour, background, what it means for the customer)
 VERDICT_STYLE = {
@@ -34,12 +37,12 @@ RULE_TITLES = {
 }
 
 
-def load_examples() -> dict[str, str]:
-    """case_id -> letter, for the development cases only. The outcome is left out on purpose."""
+def load_examples() -> dict[str, tuple[str, int | None]]:
+    """case_id -> (letter, year decided), for the development cases only. The outcome is left out on purpose."""
     if not DEV_CASES.exists():
         return {}
     with open(DEV_CASES) as f:
-        return {case["case_id"]: case["input_text"] for case in map(json.loads, f)}
+        return {case["case_id"]: (case["input_text"], latest_year(case.get("award_period", ""))) for case in map(json.loads, f)}
 
 
 def load_example_policies() -> dict[str, str]:
@@ -53,15 +56,19 @@ def load_example_policies() -> dict[str, str]:
 def fill_in_example() -> None:
     """Runs when another example is chosen. "Paste your own" empties the form again."""
     case_id = st.session_state.example
-    st.session_state.letter = examples.get(case_id, "")
+    st.session_state.letter, year = examples.get(case_id, ("", None))
+    st.session_state.year = year if year in years else ANY_YEAR
     policy = example_policies.get(case_id)
     st.session_state.policy = policy if policy in policies else UNKNOWN
 
 
-def load_titles() -> dict[str, str]:
-    """doc_id -> a readable name, for every policy and rules document."""
+def load_policy_list() -> list[dict]:
     path = POLICY_DIR.parent / "policies.json"
-    policy_list = json.loads(path.read_text()) if path.exists() else []
+    return json.loads(path.read_text()) if path.exists() else []
+
+
+def load_titles(policy_list: list[dict]) -> dict[str, str]:
+    """doc_id -> a readable name, for every policy and rules document."""
     return RULE_TITLES | {p["doc_id"]: f"{p['insurer']}, {p['product']}, {p['year']}" for p in policy_list}
 
 
@@ -99,7 +106,9 @@ st.html("""<div class="masthead"><h1>Claim Investigator</h1>
 <p>Checks a rejected health insurance claim against the policy wording and the IRDAI rules.</p></div>""")
 
 policies = sorted(path.name for path in POLICY_DIR.glob("*.pdf"))
-examples, example_policies, titles = load_examples(), load_example_policies(), load_titles()
+years = list(range(date.today().year, 2012, -1))
+policy_list = load_policy_list()
+examples, example_policies, titles = load_examples(), load_example_policies(), load_titles(policy_list)
 claim_column, finding_column = st.columns([6, 5], gap="large")
 
 with claim_column, st.container(key="claim", border=True):
@@ -110,9 +119,19 @@ with claim_column, st.container(key="claim", border=True):
     letter = st.text_area("Rejection letter", key="letter", height=280, placeholder="Paste the rejection letter here")
     policy = st.selectbox("Policy", [UNKNOWN, *policies], key="policy")
     if policy == UNKNOWN:
-        st.caption("No policy will be read. Only the IRDAI rules are searched.")
+        detected = detect_policy(letter, policy_list)
+        if detected and f"{detected}.pdf" in policies:
+            policy = f"{detected}.pdf"
+            st.caption(f"Found in the letter: {titles[detected]}. If this is wrong, choose the policy above.")
+        elif not letter.strip():
+            st.caption("Leave this to look for the policy in the letter, or choose it yourself.")
+        else:
+            st.caption("The letter does not clearly name a policy we have. Choose it above, or only the IRDAI rules "
+                       "are searched.")
     else:
         st.caption(titles.get(Path(policy).stem, ""))
+    year = st.selectbox("Year of the rejection", [ANY_YEAR, *years], key="year",
+                        help="IRDAI rules issued after this year are not used.")
     clicked = st.button("Investigate", type="primary", width="stretch")
     ready = False
     if clicked and not letter.strip():
@@ -135,7 +154,7 @@ with finding_column, st.container(key="finding"):
                 if policy != UNKNOWN:
                     path = POLICY_DIR / policy
                     chunks = fixed_chunks(path.stem, read_pages(path))
-                answer = investigate(letter, chunks)
+                answer = investigate(letter, chunks, None if year == ANY_YEAR else year)
         except Exception as exc:
             st.error(f"The investigation failed. Please try again in a few minutes. ({exc})")
         if answer:

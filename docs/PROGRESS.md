@@ -1,6 +1,6 @@
 # Progress log
 
-What has been built, what was tried, and why things are the way they are. Last updated on 27 December 2026.
+What has been built, what was tried, and why things are the way they are. Last updated on 30 December 2026.
 
 ## Where things stand
 
@@ -8,12 +8,13 @@ What has been built, what was tried, and why things are the way they are. Last u
 |---|---|
 | Data: 64 development cases, 42 policies, 5 rules documents | Done |
 | Keyword and meaning-based search, with scores | Done |
-| Plain RAG baseline | Done, 19/64 |
-| ReAct agent | Working, 34/64 (provisional) |
-| Evaluation script | Working. Faithfulness is not measured yet |
+| Plain RAG baseline | Done, 21/64 |
+| ReAct agent | Done, 36/64 |
+| Evaluation script, with faithfulness | Done, 3.3 out of 5 (54 cases) |
 | Web page | Done |
-| Fresh run of the current agent | **In progress**, waiting for the API limits |
-| Final score on the 35 locked test cases | Not started, on purpose |
+| Final score on the 35 locked test cases | Done, 23/35 |
+
+Sections 1 to 6 describe the work up to 27 December, with the model `gemma-4-31b-it`. Section 7 describes the final version, with `gemini-3.1-flash-lite`. **Scores from the two models should not be compared directly.**
 
 ## What was built, in order
 
@@ -60,6 +61,35 @@ The agent did use the rules more, but it was not more accurate and used about 66
 
 A page where anyone can paste a letter or load an example, choose the policy, and read the verdict with the wording behind it.
 
+### 7. The final version (30 December)
+
+**A new model.** Google's Gemma models refused most requests with `503` errors, and a full run could not finish. The project moved to `gemini-3.1-flash-lite`, and the baseline was run again so that the comparison is fair.
+
+**Changes to the agent.** They were made together, so their separate effects are not known.
+
+- It must search before it answers. Before, it once cited "IRDAI guidelines" it had never read.
+- It gets 8 policy extracts per search, not 5.
+- It cannot see rules issued after the year of the case.
+- Its searches are saved, so they can be scored.
+- When the service is busy it waits and tries again, and several cases run at once.
+
+**Search experiments.** How often the correct clause is in the first results, searching with the full case text:
+
+| Search | First 5 | First 8 | First 10 | First 20 |
+|---|---|---|---|---|
+| Keyword, 200-word chunks (used) | 22/50 | 26/50 | 29/50 | 35/50 |
+| Keyword, cut at clauses | 17/50 | 19/50 | 20/50 | 25/50 |
+| Meaning-based | 16/50 | 22/50 | 22/50 | 35/50 |
+| Both together | 23/50 | 27/50 | 28/50 | 35/50 |
+
+Cutting at clauses was expected to help and made the search worse. Using both searches gained too little to be worth it.
+
+**The surprise.** With its own searches the agent read the correct clause in **46 of 50 cases**. It usually searches for the clause number the insurer quoted. So search is not the weak point, as this log said before. The judgement is.
+
+**Two problems found on the way.** The new model sometimes writes a search as a function call, which the agent could not read. And in the five cases without a policy, the search-first rule kept refusing an honest "not enough evidence" until the steps ran out. Both were fixed. The second was found after the full run, so only those five cases were run again. The score did not change.
+
+**The locked cases.** They were run once, at the end: **23/35 (65.7%)**, against 19/35 (54.3%) for always answering "questionable". Five answers were "not enough evidence". The score is not lower than on the development cases, so there is no sign that the design was fitted to those. Plain RAG was not run on these cases.
+
 ## Why it is built this way
 
 | Choice | Reason |
@@ -73,17 +103,18 @@ A page where anyone can paste a letter or load an example, choose the policy, an
 
 ## Open problems
 
-1. **The agent barely beats a constant answer.** 34/64 against 32/64 is not a real lead.
-2. **Search is the weak point.** The correct clause is missing from the first five results in 28 of 50 cases. Fixed 200-word chunks split clauses, so cutting at clause boundaries is the next thing to try.
-3. **The agent's own searches are not saved,** so they cannot be scored.
-4. **The saved answers from both agent runs are gone.** Only the totals above remain. Keep old result files from now on.
-5. **API reliability.** On 27 December, a run was stopped after 8 cases because 6 of them failed with `503` and `429` errors.
+1. **The agent is not shown to beat a constant answer.** It leads by 4 cases on both sets: 36 against 32 of 64, and 23 against 19 of 35. A lead that small can be chance (roughly 1 in 5 for the first set, and 1 in 8 for the second).
+2. **It judges wrongly even when it has read the right clause.** It leans towards "questionable".
+3. **It usually stops after one search,** and never cited the IRDAI rules.
+4. **For 9 development cases the policy is a guess** from the insurer's name, and 5 have none. For the locked cases it is always a guess.
 
 ## Next steps
 
-- [ ] Finish the new run of the current agent and update the README
-- [ ] Measure faithfulness
-- [ ] Cut policies at clause boundaries, and compare recall@5
-- [ ] Save every chunk the agent reads
-- [ ] Detect the policy from the letter
-- [ ] Run the 35 locked test cases once, when the design is final
+- [x] Run the final agent on all 64 cases and update the README
+- [x] Measure faithfulness
+- [x] Cut policies at clause boundaries, and compare recall@5
+- [x] Save every chunk the agent reads
+- [x] Detect the policy from the letter, when the letter names it
+- [x] Run the 35 locked test cases once
+- [ ] Improve how the agent judges a clause
+- [ ] Collect more cases

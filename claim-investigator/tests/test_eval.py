@@ -57,3 +57,12 @@ def test_judge_stops_after_repeated_errors():
     judge = FakeJudge(*[RuntimeError("401")] * 5)
     assert judge_faithfulness({c: c for c in "abcde"}, sqlite3.connect(":memory:"), judge) == {}
     assert judge.calls == run_eval.MAX_FAILURES
+
+
+def test_answers_saved_before_searches_were_kept_can_still_be_read(tmp_path, monkeypatch):
+    path = tmp_path / "old.db"
+    with sqlite3.connect(path) as conn:
+        conn.execute("CREATE TABLE results (case_id, verdict, reason, citations)")
+        conn.execute("INSERT INTO results VALUES ('a', 'justified', 'x', '[]')")
+    monkeypatch.setattr(run_eval, "AGENT_DB", path)
+    assert run_eval.load_answers()["a"]["searches"] is None

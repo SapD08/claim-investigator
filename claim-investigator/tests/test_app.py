@@ -21,15 +21,16 @@ def app(tmp_path, monkeypatch):
         pdf.save(tmp_path / "star-2015.pdf")
     monkeypatch.setattr(config, "POLICY_DIR", tmp_path)
     monkeypatch.setattr(config, "LLM_API_KEY", "test")
-    cases = [{"case_id": c, "input_text": f"Letter {c}", "outcome": "SECRET"} for c in ("a-1", "b-2", "c-3")]
+    cases = [{"case_id": c, "input_text": f"Letter {c}", "outcome": "SECRET",
+              "award_period": "Apr-Sep 2015"} for c in ("a-1", "b-2", "c-3")]
     (tmp_path / "dev.jsonl").write_text("\n".join(map(json.dumps, cases)))
     (tmp_path / "gold.csv").write_text("case_id,doc_id\na-1,star-2015\nc-3,no-such-pdf\n")
     monkeypatch.setattr(config, "DEV_CASES", tmp_path / "dev.jsonl")
     monkeypatch.setattr(config, "GOLD_CLAUSES", tmp_path / "gold.csv")
     calls, result = [], [Answer("questionable", "Costs $5 *or* <b>$6</b>.", ["reg2016#3"])]
 
-    def fake(input_text, policy_chunks):
-        calls.append((input_text, policy_chunks))
+    def fake(input_text, policy_chunks, year):
+        calls.append((input_text, policy_chunks, year))
         if isinstance(result[0], Exception):
             raise result[0]
         return result[0]
@@ -63,7 +64,25 @@ def test_first_page(app):
 
 def test_unknown_policy_sends_no_chunks(app):
     click(app)
-    assert app.calls == [("My claim was rejected", [])]
+    assert app.calls == [("My claim was rejected", [], None)]
+
+
+def test_policy_named_in_the_letter_is_used(tmp_path, app):
+    entry = {"doc_id": "star-2015", "insurer": "Star Health", "product": "Star Comprehensive", "year": "2015-2016"}
+    (tmp_path.parent / "policies.json").write_text(json.dumps([entry]))
+    try:
+        click(app, letter="Star Health rejected my claim")
+    finally:
+        (tmp_path.parent / "policies.json").unlink()
+    assert len(app.calls[0][1]) == 1
+    assert any("Found in the letter: Star Health, Star Comprehensive" in c.value for c in app.caption)
+
+
+def test_year_is_passed_on(app):
+    app.selectbox("example").set_value("a-1").run()
+    assert app.selectbox("year").value == 2015
+    app.button[0].click().run()
+    assert app.calls[0][2] == 2015
 
 
 def test_selected_policy_is_read(app):

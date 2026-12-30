@@ -60,3 +60,17 @@ class VectorSearch:
         scores = self.vectors @ vector
         best = sorted(range(len(self.chunks)), key=lambda i: -scores[i])[:k]
         return [self.chunks[i] for i in best]
+
+
+class HybridSearch:
+    """Both searches together: a chunk scores by its places in the two rankings (reciprocal rank fusion)."""
+
+    def __init__(self, chunks: list[Chunk], model=None):
+        self.searchers = [KeywordSearch(chunks), VectorSearch(chunks, model)]
+
+    def search(self, query: str, k: int = 5) -> list[Chunk]:
+        scores: dict[Chunk, float] = {}
+        for searcher in self.searchers:
+            for place, chunk in enumerate(searcher.search(query, len(searcher.chunks)), 1):
+                scores[chunk] = scores.get(chunk, 0) + 1 / (60 + place)
+        return sorted(scores, key=lambda chunk: -scores[chunk])[:k]
