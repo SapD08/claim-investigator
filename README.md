@@ -172,6 +172,12 @@ python3 -m venv venv
 venv/bin/pip install -r claim-investigator/requirements.txt
 ```
 
+On Linux without a graphics card, run this before the last command. It saves several GB:
+
+```bash
+venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cpu
+```
+
 **2. Add your API key**
 
 ```bash
